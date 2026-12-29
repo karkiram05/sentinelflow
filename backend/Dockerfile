@@ -5,7 +5,7 @@ FROM python:3.13-slim
 WORKDIR /app
 
 # Pick up Debian security fixes released since the base image was built.
-# No compiler or libpq headers are installed: psycopg2-binary ships a
+# No compiler or libpq headers are installed: psycopg[binary] ships a
 # prebuilt wheel, and build tools in a runtime image are only extra attack
 # surface.
 RUN apt-get update && apt-get upgrade -y \
