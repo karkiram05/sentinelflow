@@ -14,6 +14,11 @@ from sqlalchemy.orm import relationship
 from app.database import Base
 
 
+def utcnow() -> dt.datetime:
+    """Naive UTC, matching the naive DateTime columns."""
+    return dt.datetime.now(dt.UTC).replace(tzinfo=None)
+
+
 class Device(Base):
     """A network endpoint SentinelFlow has observed traffic from or to."""
 
@@ -21,8 +26,8 @@ class Device(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ip_address = Column(String, unique=True, index=True, nullable=False)
-    first_seen = Column(DateTime, default=dt.datetime.utcnow)
-    last_seen = Column(DateTime, default=dt.datetime.utcnow)
+    first_seen = Column(DateTime, default=utcnow)
+    last_seen = Column(DateTime, default=utcnow)
     event_count = Column(Integer, default=0)
     alert_count = Column(Integer, default=0)
     risk_score = Column(Float, default=0.0)
@@ -36,7 +41,7 @@ class Event(Base):
     __tablename__ = "events"
 
     id = Column(Integer, primary_key=True, index=True)
-    timestamp = Column(DateTime, default=dt.datetime.utcnow, index=True)
+    timestamp = Column(DateTime, default=utcnow, index=True)
     source_ip = Column(String, index=True)
     destination_ip = Column(String, index=True)
     protocol = Column(String)
@@ -67,7 +72,7 @@ class Alert(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     alert_code = Column(String, unique=True, index=True)
-    created_at = Column(DateTime, default=dt.datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=utcnow, index=True)
 
     event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
     event = relationship("Event", back_populates="alert")

@@ -12,15 +12,18 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: "pip"
           cache-dependency-path: |
             backend/requirements.txt
@@ -53,12 +56,12 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.13"
 
       - name: Install security tooling
-        run: pip install bandit pip-audit
+        run: pip install bandit==1.9.4 pip-audit==2.10.1
 
       - name: Bandit (static analysis for common security issues)
         working-directory: backend
@@ -66,7 +69,62 @@ jobs:
 
       - name: pip-audit (known-vulnerable dependency scan)
         working-directory: backend
-        run: pip-audit -r requirements.txt -r requirements-dev.txt
+        # GHSA-rr9w-vmjp-9cg9 is a Pillow ImageMath crash with no fixed release
+        # yet. Pillow only comes in through matplotlib (requirements-dev.txt) for
+        # scripts/make_charts.py, which never calls ImageMath and is not in the
+        # Docker image. The runtime set is audited with no exceptions.
+        # Drop the ignore when Pillow ships a fix.
+        run: |
+          pip-audit -r requirements.txt
+          pip-audit -r requirements-dev.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
+
+  compose:
+    # Brings the real stack up the way the README says (API + Postgres from
+    # docker-compose.yml) and talks to it over HTTP.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+
+      - name: Generate throwaway secrets
+        run: |
+          {
+            echo "SENTINELFLOW_API_KEY=$(openssl rand -hex 24)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+
+      - name: Start the stack
+        run: docker compose up --build -d
+
+      - name: Wait for the API
+        run: |
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Writes are refused without the key and accepted with it
+        run: |
+          set -a; . ./.env; set +a
+          event='{"source_ip":"192.168.1.23","destination_ip":"10.0.0.12","protocol":"tcp","destination_port":22,"flag":"REJ","duration":0,"src_bytes":0,"dst_bytes":0,"features":{"count":12}}'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/events -H 'Content-Type: application/json' -d "$event")
+          test "$code" = 401
+          curl -fsS -X POST http://127.0.0.1:8000/events -H 'Content-Type: application/json' -H "X-API-Key: $SENTINELFLOW_API_KEY" -d "$event"
+          curl -fsS http://127.0.0.1:8000/statistics | python3 -c "import json,sys; assert json.load(sys.stdin)['events_analyzed'] == 1"
+
+      - name: The dashboard is served with its security headers
+        run: curl -fsSI http://127.0.0.1:8000/ | grep -i '^content-security-policy:'
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
 
   container-scan:
     # pip-audit only sees requirements.txt. The image also carries Debian
